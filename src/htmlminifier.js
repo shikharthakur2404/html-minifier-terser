@@ -5,7 +5,7 @@ import { minify as terser } from 'terser';
 
 import { HTMLParser, endTag } from './htmlparser.js';
 import TokenChain from './tokenchain.js';
-import { replaceAsync } from './utils.js';
+import { replaceAsync, findAttrValue, hasAttr } from './utils.js';
 
 function trimWhitespace(str) {
   return str && str.replace(/^[ \n\r\t\f]+/, '').replace(/[ \n\r\t\f]+$/, '');
@@ -111,15 +111,6 @@ function canRemoveAttributeQuotes(value) {
   return /^[^ \t\n\f\r"'`=<>]+$/.test(value);
 }
 
-function attributesInclude(attributes, attribute) {
-  for (let i = attributes.length; i--;) {
-    if (attributes[i].name.toLowerCase() === attribute) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function isAttributeRedundant(tag, attrName, attrValue, attrs) {
   attrValue = attrValue ? trimWhitespace(attrValue.toLowerCase()) : '';
 
@@ -138,11 +129,11 @@ function isAttributeRedundant(tag, attrName, attrValue, attrs) {
 
     (tag === 'script' &&
       attrName === 'charset' &&
-      !attributesInclude(attrs, 'src')) ||
+      !hasAttr(attrs, 'src')) ||
 
     (tag === 'a' &&
       attrName === 'name' &&
-      attributesInclude(attrs, 'id')) ||
+      hasAttr(attrs, 'id')) ||
 
     (tag === 'area' &&
       attrName === 'shape' &&
@@ -166,27 +157,25 @@ const keepScriptsMimetypes = new Set([
   'module'
 ]);
 
-function isScriptTypeAttribute(attrValue = '') {
-  attrValue = trimWhitespace(attrValue.split(/;/, 2)[0]).toLowerCase();
-  return attrValue === '' || executableScriptsMimetypes.has(attrValue);
+function normalizeScriptType(attrValue = '') {
+  return trimWhitespace(attrValue.split(/;/, 2)[0]).toLowerCase();
 }
 
-function keepScriptTypeAttribute(attrValue = '') {
-  attrValue = trimWhitespace(attrValue.split(/;/, 2)[0]).toLowerCase();
-  return keepScriptsMimetypes.has(attrValue);
+function isScriptTypeAttribute(attrValue) {
+  const normalized = normalizeScriptType(attrValue);
+  return normalized === '' || executableScriptsMimetypes.has(normalized);
+}
+
+function keepScriptTypeAttribute(attrValue) {
+  return keepScriptsMimetypes.has(normalizeScriptType(attrValue));
 }
 
 function isExecutableScript(tag, attrs) {
   if (tag !== 'script') {
     return false;
   }
-  for (let i = 0, len = attrs.length; i < len; i++) {
-    const attrName = attrs[i].name.toLowerCase();
-    if (attrName === 'type') {
-      return isScriptTypeAttribute(attrs[i].value);
-    }
-  }
-  return true;
+  const typeValue = findAttrValue(attrs, 'type');
+  return typeValue === undefined || isScriptTypeAttribute(typeValue);
 }
 
 function isStyleLinkTypeAttribute(attrValue = '') {
@@ -198,13 +187,8 @@ function isStyleSheet(tag, attrs) {
   if (tag !== 'style') {
     return false;
   }
-  for (let i = 0, len = attrs.length; i < len; i++) {
-    const attrName = attrs[i].name.toLowerCase();
-    if (attrName === 'type') {
-      return isStyleLinkTypeAttribute(attrs[i].value);
-    }
-  }
-  return true;
+  const typeValue = findAttrValue(attrs, 'type');
+  return typeValue === undefined || isStyleLinkTypeAttribute(typeValue);
 }
 
 const isSimpleBoolean = new Set(['allowfullscreen', 'async', 'autofocus', 'autoplay', 'checked', 'compact', 'controls', 'declare', 'default', 'defaultchecked', 'defaultmuted', 'defaultselected', 'defer', 'disabled', 'enabled', 'formnovalidate', 'hidden', 'indeterminate', 'inert', 'ismap', 'itemscope', 'loop', 'multiple', 'muted', 'nohref', 'noresize', 'noshade', 'novalidate', 'nowrap', 'open', 'pauseonexit', 'readonly', 'required', 'reversed', 'scoped', 'seamless', 'selected', 'sortable', 'truespeed', 'typemustmatch', 'visible']);
@@ -245,11 +229,7 @@ function isLinkType(tag, attrs, value) {
   if (tag !== 'link') {
     return false;
   }
-  for (let i = 0, len = attrs.length; i < len; i++) {
-    if (attrs[i].name === 'rel' && attrs[i].value === value) {
-      return true;
-    }
-  }
+  return findAttrValue(attrs, 'rel') === value;
 }
 
 function isMediaQuery(tag, attrs, attrName) {
@@ -328,22 +308,15 @@ function isMetaViewport(tag, attrs) {
   if (tag !== 'meta') {
     return false;
   }
-  for (let i = 0, len = attrs.length; i < len; i++) {
-    if (attrs[i].name === 'name' && attrs[i].value === 'viewport') {
-      return true;
-    }
-  }
+  return findAttrValue(attrs, 'name') === 'viewport';
 }
 
 function isContentSecurityPolicy(tag, attrs) {
   if (tag !== 'meta') {
     return false;
   }
-  for (let i = 0, len = attrs.length; i < len; i++) {
-    if (attrs[i].name.toLowerCase() === 'http-equiv' && attrs[i].value.toLowerCase() === 'content-security-policy') {
-      return true;
-    }
-  }
+  const value = findAttrValue(attrs, 'http-equiv');
+  return value !== undefined && value.toLowerCase() === 'content-security-policy';
 }
 
 function ignoreCSS(id) {
@@ -385,11 +358,9 @@ async function cleanConditionalComment(comment, options) {
 }
 
 async function processScript(text, options, currentAttrs) {
-  for (let i = 0, len = currentAttrs.length; i < len; i++) {
-    if (currentAttrs[i].name.toLowerCase() === 'type' &&
-      options.processScripts.indexOf(currentAttrs[i].value) > -1) {
-      return await minifyHTML(text, options);
-    }
+  const typeValue = findAttrValue(currentAttrs, 'type');
+  if (typeValue !== undefined && options.processScripts.indexOf(typeValue) > -1) {
+    return await minifyHTML(text, options);
   }
   return text;
 }
@@ -494,15 +465,6 @@ function canDeleteEmptyAttribute(tag, attrName, attrValue, options) {
   return (tag === 'input' && attrName === 'value') || reEmptyAttribute.test(attrName);
 }
 
-function hasAttrName(name, attrs) {
-  for (let i = attrs.length - 1; i >= 0; i--) {
-    if (attrs[i].name === name) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function canRemoveElement(tag, attrs) {
   switch (tag) {
     case 'textarea':
@@ -510,22 +472,22 @@ function canRemoveElement(tag, attrs) {
     case 'audio':
     case 'script':
     case 'video':
-      if (hasAttrName('src', attrs)) {
+      if (hasAttr(attrs, 'src')) {
         return false;
       }
       break;
     case 'iframe':
-      if (hasAttrName('src', attrs) || hasAttrName('srcdoc', attrs)) {
+      if (hasAttr(attrs, 'src') || hasAttr(attrs, 'srcdoc')) {
         return false;
       }
       break;
     case 'object':
-      if (hasAttrName('data', attrs)) {
+      if (hasAttr(attrs, 'data')) {
         return false;
       }
       break;
     case 'applet':
-      if (hasAttrName('code', attrs)) {
+      if (hasAttr(attrs, 'code')) {
         return false;
       }
       break;
@@ -533,12 +495,15 @@ function canRemoveElement(tag, attrs) {
   return true;
 }
 
+const noCollapseTags = new Set(['script', 'style', 'pre', 'textarea']);
+const noTrimTags = new Set(['pre', 'textarea']);
+
 function canCollapseWhitespace(tag) {
-  return !/^(?:script|style|pre|textarea)$/.test(tag);
+  return !noCollapseTags.has(tag);
 }
 
 function canTrimWhitespace(tag) {
-  return !/^(?:pre|textarea)$/.test(tag);
+  return !noTrimTags.has(tag);
 }
 
 async function normalizeAttr(attr, attrs, tag, options) {
@@ -955,20 +920,20 @@ async function minifyHTML(value, options, partialMarkup) {
     return options.canTrimWhitespace(tag, attrs, canTrimWhitespace);
   }
 
-  function removeStartTag() {
+  function removeBufferTag(pattern) {
     let index = buffer.length - 1;
-    while (index > 0 && !/^<[^/!]/.test(buffer[index])) {
+    while (index > 0 && !pattern.test(buffer[index])) {
       index--;
     }
     buffer.length = Math.max(0, index);
   }
 
+  function removeStartTag() {
+    removeBufferTag(/^<[^/!]/);
+  }
+
   function removeEndTag() {
-    let index = buffer.length - 1;
-    while (index > 0 && !/^<\//.test(buffer[index])) {
-      index--;
-    }
-    buffer.length = Math.max(0, index);
+    removeBufferTag(/^<\//);
   }
 
   // look for trailing whitespaces, bypass any inline tags
