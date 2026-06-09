@@ -66,7 +66,16 @@ function fatal(message) {
  */
 function parseRegExp(value) {
   if (value) {
-    return new RegExp(value.replace(/^\/(.*)\/$/, '$1'));
+    const MAX_REGEX_LENGTH = 1500;
+    const pattern = value.replace(/^\/(.*)\/$/, '$1');
+    if (pattern.length > MAX_REGEX_LENGTH) {
+      fatal('Regular expression pattern too long (max ' + MAX_REGEX_LENGTH + ' characters)');
+    }
+    try {
+      return new RegExp(pattern);
+    } catch (e) {
+      fatal('Invalid regular expression: ' + e.message);
+    }
   }
 }
 

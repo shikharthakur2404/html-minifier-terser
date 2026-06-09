@@ -657,7 +657,11 @@ const processOptions = (inputOptions) => {
     minifyURLs: identity
   };
 
+  const unsafeKeys = new Set(['__proto__', 'constructor', 'prototype']);
   Object.keys(inputOptions).forEach(function (key) {
+    if (unsafeKeys.has(key)) {
+      return;
+    }
     const option = inputOptions[key];
 
     if (key === 'caseSensitive') {
