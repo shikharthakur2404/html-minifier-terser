@@ -285,7 +285,11 @@ const writeMinify = async () => {
       });
   }
 
-  stream.write(minified);
+  stream.write(minified, (err) => {
+    if (err) {
+      fatal('Cannot write output\n' + err.message);
+    }
+  });
 };
 
 const { inputDir, outputDir, fileExt } = programOptions;
